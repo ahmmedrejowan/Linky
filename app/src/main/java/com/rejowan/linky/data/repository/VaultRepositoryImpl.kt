@@ -54,6 +54,8 @@ class VaultRepositoryImpl(
     }
 
     init {
+        sessionManager.autoLockTimeoutMs = getAutoLockTimeout().timeoutMs
+
         // Nothing is deleted here. A PIN that cannot be found, after a move to another
         // phone or with unreadable settings, is no reason to remove the links.
         @OptIn(DelicateCoroutinesApi::class)
