@@ -39,6 +39,10 @@ interface VaultLinkDao {
     @Update
     suspend fun updateVaultLink(vaultLink: VaultLinkEntity)
 
+    /** All of them change, or none does: Room runs a list in one transaction. */
+    @Update
+    suspend fun updateVaultLinks(vaultLinks: List<VaultLinkEntity>)
+
     /**
      * Delete a vault link by ID
      */

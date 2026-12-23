@@ -64,8 +64,8 @@ class VaultSettingsViewModel(
 
     private fun loadVaultLinkCount() {
         viewModelScope.launch {
-            getAllVaultLinksUseCase().collect { links ->
-                _state.update { it.copy(vaultLinkCount = links.size) }
+            vaultRepository.getVaultLinkCount().collect { count ->
+                _state.update { it.copy(vaultLinkCount = count) }
             }
         }
     }

@@ -1,5 +1,9 @@
 package com.rejowan.linky.presentation.feature.vault
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.material3.OutlinedTextField
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
@@ -160,6 +164,15 @@ fun VaultScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            if (state.unreadableCount > 0) {
+                UnreadableLinksNotice(
+                    count = state.unreadableCount,
+                    lost = state.lostCount,
+                    onRecover = { viewModel.onEvent(VaultEvent.OnRecoverWithEarlierPin(it)) },
+                    onRemoveLost = { viewModel.onEvent(VaultEvent.OnRemoveLostLinks) }
+                )
+            }
+
             // Filter Row with All/Favorites tabs (show when there are links)
             if (state.totalLinkCount > 0) {
                 VaultFilterRow(
@@ -180,7 +193,7 @@ fun VaultScreen(
                     LoadingIndicator(message = "Loading vault...")
                 }
 
-                state.totalLinkCount == 0 -> {
+                state.totalLinkCount == 0 && state.unreadableCount == 0 -> {
                     // No links at all in the vault
                     EmptyVaultState(
                         onAddClick = onNavigateToAddLink
@@ -320,6 +333,82 @@ fun VaultScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun UnreadableLinksNotice(
+    count: Int,
+    lost: Int,
+    onRecover: (String) -> Unit,
+    onRemoveLost: () -> Unit
+) {
+    var confirmingRemoval by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        val earlier = count - lost
+        if (earlier > 0) {
+            Text(
+                text = if (earlier == 1) "1 link cannot be read with this PIN. It is still here."
+                else "$earlier links cannot be read with this PIN. They are still here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+            TextButton(onClick = { pin = ""; asking = true }) { Text("Enter the earlier PIN") }
+        }
+        if (lost > 0) {
+            Text(
+                text = "Saved under a key this phone no longer has: $lost. No PIN can open " +
+                    "these here. They have not been deleted.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+            TextButton(onClick = { confirmingRemoval = true }) { Text("Remove these links") }
+        }
+    }
+
+    if (confirmingRemoval) {
+        AlertDialog(
+            onDismissRequest = { confirmingRemoval = false },
+            title = { Text("Remove these links?") },
+            text = { Text("Links to remove: $lost. This cannot be undone.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmingRemoval = false
+                    onRemoveLost()
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingRemoval = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text("Earlier PIN") },
+            text = {
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { entered -> pin = entered.filter { it.isDigit() }.take(6) },
+                    label = { Text("The PIN you used before") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = pin.length >= 4,
+                    onClick = {
+                        asking = false
+                        onRecover(pin)
+                    }
+                ) { Text("Bring back") }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } }
         )
     }
 }

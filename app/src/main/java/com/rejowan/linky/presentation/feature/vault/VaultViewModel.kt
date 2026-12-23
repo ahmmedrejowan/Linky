@@ -54,6 +54,9 @@ data class VaultState(
     val viewMode: ViewMode = ViewMode.LIST,
     // Selected link for info bottom sheet
     val selectedLinkForInfo: VaultLink? = null,
+    // Links the current PIN cannot read
+    val unreadableCount: Int = 0,
+    val lostCount: Int = 0,
     // Total counts for display
     val totalLinkCount: Int = 0,
     val favoriteLinkCount: Int = 0
@@ -77,6 +80,8 @@ sealed class VaultEvent {
     // Link info bottom sheet
     data class OnShowLinkInfo(val link: VaultLink) : VaultEvent()
     data object OnDismissLinkInfo : VaultEvent()
+    data class OnRecoverWithEarlierPin(val pin: String) : VaultEvent()
+    data object OnRemoveLostLinks : VaultEvent()
 }
 
 sealed class VaultUiEvent {
@@ -107,6 +112,27 @@ class VaultViewModel(
         loadVaultLinks()
         observeUnlockState()
         observeVaultViewMode()
+        viewModelScope.launch {
+            vaultRepository.getUnreadableLinkCount().collect { count ->
+                _state.update { it.copy(unreadableCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            vaultRepository.getLostLinkCount().collect { count ->
+                _state.update { it.copy(lostCount = count) }
+            }
+        }
+    }
+
+    private fun recover(earlierPin: String) {
+        viewModelScope.launch {
+            val count = vaultRepository.recoverWithEarlierPin(earlierPin)
+            _uiEvents.emit(
+                VaultUiEvent.ShowMessage(
+                    if (count > 0) "Links brought back: $count" else "No link could be read with that PIN"
+                )
+            )
+        }
     }
 
     private fun loadVaultLinks() {
@@ -195,6 +221,8 @@ class VaultViewModel(
             is VaultEvent.OnToggleFavorite -> toggleFavorite(event.linkId)
             is VaultEvent.OnShowLinkInfo -> _state.update { it.copy(selectedLinkForInfo = event.link) }
             VaultEvent.OnDismissLinkInfo -> _state.update { it.copy(selectedLinkForInfo = null) }
+            is VaultEvent.OnRecoverWithEarlierPin -> recover(event.pin)
+            VaultEvent.OnRemoveLostLinks -> viewModelScope.launch { vaultRepository.removeLostLinks() }
         }
     }
 
