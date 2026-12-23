@@ -1,5 +1,8 @@
 package com.rejowan.linky.presentation.navigation
 
+import androidx.compose.runtime.SideEffect
+import androidx.activity.compose.LocalActivity
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -65,18 +68,37 @@ fun LinkyNavHost(
         else -> Route.Main()
     }
 
-    // The vault's own list leaves by itself when the vault locks. The screens on top of it are
-    // covered by the unlock screen and kept, with whatever was being typed.
+    // A locked vault's screens are not drawn, and the unlock screen is put over them. The
+    // screens on top of the vault's list stay underneath, with whatever was being typed.
     val vault: VaultRepository = koinInject()
     val unlocked by vault.isUnlocked.collectAsState()
     val current by navController.currentBackStackEntryAsState()
+    val screen = current?.destination
+    val onVaultList = screen?.hasRoute<Route.Vault>() == true
+    val onTopOfList = screen?.hasRoute<Route.VaultLinkDetail>() == true ||
+        screen?.hasRoute<Route.VaultAddEditLink>() == true ||
+        screen?.hasRoute<Route.VaultSettings>() == true
     LaunchedEffect(unlocked, current) {
-        val screen = current?.destination ?: return@LaunchedEffect
-        val inside = screen.hasRoute<Route.VaultLinkDetail>() ||
-            screen.hasRoute<Route.VaultAddEditLink>() ||
-            screen.hasRoute<Route.VaultSettings>()
-        if (!unlocked && inside && vault.isPinSetup()) {
+        if (unlocked || !vault.isPinSetup()) return@LaunchedEffect
+        if (onVaultList) {
+            navController.navigate(Route.VaultUnlock) {
+                popUpTo<Route.Vault> { inclusive = true }
+            }
+        } else if (onTopOfList) {
             navController.navigate(Route.VaultUnlock)
+        }
+    }
+
+    // Keep the vault and its PIN out of screenshots and the Recents preview
+    val secret = onVaultList || onTopOfList ||
+        screen?.hasRoute<Route.VaultUnlock>() == true ||
+        screen?.hasRoute<Route.VaultSetup>() == true
+    val window = LocalActivity.current?.window
+    SideEffect {
+        if (secret) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
@@ -363,54 +385,62 @@ fun LinkyNavHost(
         }
 
         composable<Route.Vault> {
-            VaultScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onNavigateToSettings = { navController.navigate(Route.VaultSettings) },
-                onNavigateToLinkDetail = { linkId ->
-                    navController.navigate(Route.VaultLinkDetail(linkId))
-                },
-                onNavigateToAddLink = {
-                    navController.navigate(Route.VaultAddEditLink())
-                },
-                onNavigateToEditLink = { linkId ->
-                    navController.navigate(Route.VaultAddEditLink(linkId = linkId))
-                },
-                onLocked = {
-                    // When vault is locked, go back to unlock screen
-                    navController.navigate(Route.VaultUnlock) {
-                        popUpTo<Route.Vault> { inclusive = true }
+            if (unlocked) {
+                VaultScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToSettings = { navController.navigate(Route.VaultSettings) },
+                    onNavigateToLinkDetail = { linkId ->
+                        navController.navigate(Route.VaultLinkDetail(linkId))
+                    },
+                    onNavigateToAddLink = {
+                        navController.navigate(Route.VaultAddEditLink())
+                    },
+                    onNavigateToEditLink = { linkId ->
+                        navController.navigate(Route.VaultAddEditLink(linkId = linkId))
+                    },
+                    onLocked = {
+                        // When vault is locked, go back to unlock screen
+                        navController.navigate(Route.VaultUnlock) {
+                            popUpTo<Route.Vault> { inclusive = true }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
 
         composable<Route.VaultLinkDetail> { backStackEntry ->
             val vaultLinkDetail = backStackEntry.toRoute<Route.VaultLinkDetail>()
-            VaultLinkDetailScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onEditClick = { linkId ->
-                    navController.navigate(Route.VaultAddEditLink(linkId = linkId))
-                }
-            )
+            if (unlocked) {
+                VaultLinkDetailScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onEditClick = { linkId ->
+                        navController.navigate(Route.VaultAddEditLink(linkId = linkId))
+                    }
+                )
+            }
         }
 
         composable<Route.VaultAddEditLink> { backStackEntry ->
             val vaultAddEditLink = backStackEntry.toRoute<Route.VaultAddEditLink>()
-            VaultAddEditLinkScreen(
-                onNavigateBack = { navController.popBackStack() }
-            )
+            if (unlocked) {
+                VaultAddEditLinkScreen(
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
         }
 
         composable<Route.VaultSettings> {
-            VaultSettingsScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onVaultCleared = {
-                    // After clearing vault, go back to main
-                    navController.navigate(Route.Main(initialTab = 2)) {
-                        popUpTo<Route.VaultSettings> { inclusive = true }
+            if (unlocked || !vault.isPinSetup()) {
+                VaultSettingsScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onVaultCleared = {
+                        // After clearing vault, go back to main
+                        navController.navigate(Route.Main(initialTab = 2)) {
+                            popUpTo<Route.VaultSettings> { inclusive = true }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
 }
