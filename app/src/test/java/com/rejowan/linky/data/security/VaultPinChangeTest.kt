@@ -28,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -39,6 +40,9 @@ class VaultPinChangeTest {
 
     @Before
     fun setUp() {
+        // The vault clears itself when it cannot tell when the app was installed.
+        shadowOf(context.packageManager)
+            .getInternalMutablePackageInfo(context.packageName).firstInstallTime = 1_000L
         database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
