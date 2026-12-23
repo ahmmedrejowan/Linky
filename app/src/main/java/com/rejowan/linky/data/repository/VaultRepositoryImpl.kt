@@ -213,6 +213,10 @@ class VaultRepositoryImpl(
         sessionManager.lock()
     }
 
+    override fun onAppHidden() {
+        sessionManager.onAppHidden()
+    }
+
     override fun checkAutoLock(): Boolean {
         return sessionManager.checkAutoLock()
     }

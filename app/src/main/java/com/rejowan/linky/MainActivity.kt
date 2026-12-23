@@ -1,5 +1,7 @@
 package com.rejowan.linky
 
+import org.koin.android.ext.android.inject
+import com.rejowan.linky.domain.repository.VaultRepository
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -76,6 +78,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private val vaultRepository: VaultRepository by inject()
+
+    override fun onStart() {
+        super.onStart()
+        vaultRepository.checkAutoLock()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Turning the phone also stops the activity, without anyone leaving
+        if (!isChangingConfigurations) vaultRepository.onAppHidden()
     }
 
     override fun onNewIntent(intent: Intent) {
