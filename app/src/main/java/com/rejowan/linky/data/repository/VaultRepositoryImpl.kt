@@ -1,5 +1,6 @@
 package com.rejowan.linky.data.repository
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import com.rejowan.linky.data.local.database.entity.VaultLinkEntity
@@ -84,7 +85,8 @@ class VaultRepositoryImpl(
         cryptoManager.verifyPin(pin)
     }
 
-    override suspend fun changePin(oldPin: String, newPin: String): Result<Unit> = withContext(Dispatchers.Default) {
+    // Not cancellable, like the recovery below: leaving the screen must not stop a change of key half way
+    override suspend fun changePin(oldPin: String, newPin: String): Result<Unit> = withContext(Dispatchers.Default + NonCancellable) {
         settlePinChange()
         if (!cryptoManager.verifyPin(oldPin) || newPin.length !in 4..6) {
             return@withContext Result.failure(IllegalArgumentException("Invalid current PIN or new PIN format"))
@@ -182,7 +184,7 @@ class VaultRepositoryImpl(
         }
     }
 
-    override suspend fun recoverWithEarlierPin(earlierPin: String): Int = withContext(Dispatchers.Default) {
+    override suspend fun recoverWithEarlierPin(earlierPin: String): Int = withContext(Dispatchers.Default + NonCancellable) {
         if (!sessionManager.isUnlocked.value) return@withContext 0
         val earlierKey = cryptoManager.deriveKeyFromPin(earlierPin) ?: return@withContext 0
         pinMutex.withLock {

@@ -1,5 +1,9 @@
 package com.rejowan.linky.data.security
 
+import com.rejowan.linky.data.local.database.entity.VaultLinkEntity
+import com.rejowan.linky.data.local.database.dao.VaultLinkDao
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
 import io.mockk.spyk
 import io.mockk.every
 import com.rejowan.linky.domain.model.Link
@@ -280,6 +284,37 @@ class VaultPinChangeTest {
         val later = start()
         assertTrue(later.unlock("2222"))
         assertEquals(listOf("A", "B"), later.titles())
+    }
+
+    @Test
+    fun `leaving the screen during a change does not stop it`() = runBlocking {
+        vaultWithTwoLinks()
+        val moved = CompletableDeferred<Unit>()
+        val carryOn = CompletableDeferred<Unit>()
+        val real = database.vaultLinkDao()
+        val slow = object : VaultLinkDao by real {
+            override suspend fun updateVaultLinks(vaultLinks: List<VaultLinkEntity>) {
+                real.updateVaultLinks(vaultLinks)
+                moved.complete(Unit)
+                carryOn.await()
+            }
+        }
+        val crypto = VaultCryptoManager(context)
+        val vault = VaultRepositoryImpl(
+            context, slow, database.pendingVaultLinkDao(), crypto, VaultSessionManager(crypto)
+        )
+        assertTrue(vault.unlock("1111"))
+
+        val screen = launch { vault.changePin("1111", "2222") }
+        moved.await()
+        screen.cancel()
+        carryOn.complete(Unit)
+        screen.join()
+        vault.addVaultLink(VaultLink(url = "https://example.com/c", title = "C")).getOrThrow()
+
+        val later = start()
+        assertTrue(later.unlock("2222"))
+        assertEquals(listOf("A", "B", "C"), later.titles())
     }
 
     @Test
