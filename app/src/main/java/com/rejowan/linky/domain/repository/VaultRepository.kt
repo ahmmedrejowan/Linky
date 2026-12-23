@@ -147,6 +147,9 @@ interface VaultRepository {
     /** Links the current PIN cannot read, while the vault is open. */
     fun getUnreadableLinkCount(): Flow<Int>
 
+    /** Links whose key is gone from this phone. They are kept, and cannot be opened. */
+    fun getLostLinkCount(): Flow<Int>
+
     /** Brings over links still under an earlier PIN and returns how many there were. */
     suspend fun recoverWithEarlierPin(earlierPin: String): Int
 

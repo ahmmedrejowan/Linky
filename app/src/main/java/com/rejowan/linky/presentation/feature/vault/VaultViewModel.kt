@@ -56,6 +56,7 @@ data class VaultState(
     val selectedLinkForInfo: VaultLink? = null,
     // Links the current PIN cannot read
     val unreadableCount: Int = 0,
+    val lostCount: Int = 0,
     // Total counts for display
     val totalLinkCount: Int = 0,
     val favoriteLinkCount: Int = 0
@@ -113,6 +114,11 @@ class VaultViewModel(
         viewModelScope.launch {
             vaultRepository.getUnreadableLinkCount().collect { count ->
                 _state.update { it.copy(unreadableCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            vaultRepository.getLostLinkCount().collect { count ->
+                _state.update { it.copy(lostCount = count) }
             }
         }
     }

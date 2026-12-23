@@ -167,6 +167,7 @@ fun VaultScreen(
             if (state.unreadableCount > 0) {
                 UnreadableLinksNotice(
                     count = state.unreadableCount,
+                    lost = state.lostCount,
                     onRecover = { viewModel.onEvent(VaultEvent.OnRecoverWithEarlierPin(it)) }
                 )
             }
@@ -336,18 +337,29 @@ fun VaultScreen(
 }
 
 @Composable
-private fun UnreadableLinksNotice(count: Int, onRecover: (String) -> Unit) {
+private fun UnreadableLinksNotice(count: Int, lost: Int, onRecover: (String) -> Unit) {
     var asking by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(
-            text = if (count == 1) "1 link cannot be read with this PIN. It is still here."
-            else "$count links cannot be read with this PIN. They are still here.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error
-        )
-        TextButton(onClick = { pin = ""; asking = true }) { Text("Enter the earlier PIN") }
+        val earlier = count - lost
+        if (earlier > 0) {
+            Text(
+                text = if (earlier == 1) "1 link cannot be read with this PIN. It is still here."
+                else "$earlier links cannot be read with this PIN. They are still here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+            TextButton(onClick = { pin = ""; asking = true }) { Text("Enter the earlier PIN") }
+        }
+        if (lost > 0) {
+            Text(
+                text = "Saved under a key this phone no longer has: $lost. No PIN can open " +
+                    "these here. They have not been deleted.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
     }
 
     if (asking) {
