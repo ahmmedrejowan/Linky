@@ -1,5 +1,12 @@
 package com.rejowan.linky.data.repository
 
+import com.rejowan.linky.data.local.database.entity.VaultLinkEntity
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import javax.crypto.SecretKey
+import com.rejowan.linky.data.security.EncryptedData
 import android.content.Context
 import com.rejowan.linky.data.local.database.dao.PendingVaultLinkDao
 import com.rejowan.linky.data.local.database.dao.VaultLinkDao
@@ -37,6 +44,8 @@ class VaultRepositoryImpl(
         private const val KEY_AUTO_LOCK_TIMEOUT = "auto_lock_timeout"
     }
 
+    private val pinMutex = Mutex()
+
     private val prefs by lazy {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -48,6 +57,7 @@ class VaultRepositoryImpl(
         @OptIn(DelicateCoroutinesApi::class)
         GlobalScope.launch(Dispatchers.IO) {
             cleanupOrphanedVaultLinks()
+            settlePinChange()
         }
     }
 
@@ -78,14 +88,76 @@ class VaultRepositoryImpl(
     }
 
     override suspend fun verifyPin(pin: String): Boolean {
+        settlePinChange()
         return cryptoManager.verifyPin(pin)
     }
 
     override suspend fun changePin(oldPin: String, newPin: String): Result<Unit> {
-        return if (cryptoManager.changePin(oldPin, newPin)) {
+        settlePinChange()
+        if (!cryptoManager.verifyPin(oldPin) || newPin.length !in 4..6) {
+            return Result.failure(IllegalArgumentException("Invalid current PIN or new PIN format"))
+        }
+        return try {
+            pinMutex.withLock { reEncrypt(oldPin, newPin) }
+            // Carry on with the new key if the vault is open
+            if (sessionManager.isUnlocked.value) sessionManager.unlock(newPin)
             Result.success(Unit)
+        } catch (e: Exception) {
+            Timber.e(e, "PIN not changed")
+            settlePinChange()
+            Result.failure(IllegalStateException("The PIN was not changed"))
+        }
+    }
+
+    private suspend fun reEncrypt(oldPin: String, newPin: String) {
+        val oldKey = checkNotNull(cryptoManager.deriveKeyFromPin(oldPin))
+        val newKey = checkNotNull(cryptoManager.deriveKeyFromPin(newPin))
+        // A link the old PIN cannot read is left exactly as it is.
+        val moved = vaultLinkDao.getAllVaultLinks().first().mapNotNull { link ->
+            move(link, oldKey, newKey)
+        }
+        if (moved.isEmpty()) {
+            check(cryptoManager.replacePin(newPin))
+            return
+        }
+        check(cryptoManager.beginPinChange(newPin, moved.first().id, moved.first().iv))
+        vaultLinkDao.updateVaultLinks(moved)
+        check(cryptoManager.finishPinChange())
+    }
+
+    // The same link under another key, or null if [from] is not its key.
+    private fun move(link: VaultLinkEntity, from: SecretKey, to: SecretKey): VaultLinkEntity? {
+        val plain = cryptoManager.decrypt(EncryptedData(link.encryptedData, link.iv), from) ?: return null
+        val sealed = checkNotNull(cryptoManager.encrypt(plain, to))
+        return link.copy(encryptedData = sealed.ciphertext, iv = sealed.iv)
+    }
+
+    /** Finishes or undoes a PIN change that the app did not get to the end of. */
+    private suspend fun settlePinChange() = pinMutex.withLock {
+        val (id, iv) = cryptoManager.pendingPinChange() ?: return@withLock
+        if (vaultLinkDao.getVaultLinkById(id)?.iv == iv) {
+            cryptoManager.finishPinChange()
         } else {
-            Result.failure(IllegalArgumentException("Invalid current PIN or new PIN format"))
+            cryptoManager.abandonPinChange()
+        }
+    }
+
+    override fun getUnreadableLinkCount(): Flow<Int> =
+        combine(vaultLinkDao.getAllVaultLinks(), sessionManager.keyGeneration) { links, _ ->
+            if (!sessionManager.isUnlocked.value) 0
+            else links.count { sessionManager.decrypt(EncryptedData(it.encryptedData, it.iv)) == null }
+        }
+
+    override suspend fun recoverWithEarlierPin(earlierPin: String): Int {
+        if (!sessionManager.isUnlocked.value) return 0
+        val earlierKey = cryptoManager.deriveKeyFromPin(earlierPin) ?: return 0
+        val currentKey = sessionManager.getKey() ?: return 0
+        return pinMutex.withLock {
+            val moved = vaultLinkDao.getAllVaultLinks().first()
+                .filter { sessionManager.decrypt(EncryptedData(it.encryptedData, it.iv)) == null }
+                .mapNotNull { move(it, earlierKey, currentKey) }
+            if (moved.isNotEmpty()) vaultLinkDao.updateVaultLinks(moved)
+            moved.size
         }
     }
 
@@ -95,6 +167,7 @@ class VaultRepositoryImpl(
         get() = sessionManager.isUnlocked
 
     override suspend fun unlock(pin: String): Boolean {
+        settlePinChange()
         return sessionManager.unlock(pin)
     }
 
@@ -123,7 +196,7 @@ class VaultRepositoryImpl(
     // ============ Vault Links ============
 
     override fun getAllVaultLinks(): Flow<List<VaultLink>> {
-        return vaultLinkDao.getAllVaultLinks().map { entities ->
+        return combine(vaultLinkDao.getAllVaultLinks(), sessionManager.keyGeneration) { entities, _ ->
             if (!sessionManager.isUnlocked.value) {
                 emptyList()
             } else {

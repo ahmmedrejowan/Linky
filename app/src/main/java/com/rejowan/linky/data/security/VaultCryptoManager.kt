@@ -39,6 +39,10 @@ class VaultCryptoManager(private val context: Context) {
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_ENCRYPTION_SALT = "encryption_salt"
         private const val KEY_INSTALL_TIME = "install_time"
+        private const val KEY_NEW_PIN_HASH = "new_pin_hash"
+        private const val KEY_NEW_PIN_SALT = "new_pin_salt"
+        private const val KEY_PROOF_ID = "new_pin_proof_id"
+        private const val KEY_PROOF_IV = "new_pin_proof_iv"
 
         private const val AES_KEY_SIZE = 256
         private const val GCM_IV_LENGTH = 12
@@ -207,24 +211,55 @@ class VaultCryptoManager(private val context: Context) {
     }
 
     /**
-     * Change the vault PIN
-     * @param oldPin Current PIN for verification
-     * @param newPin New PIN to set
-     * @return true if change was successful
+     * A new PIN is kept apart while the links are re-encrypted. The links are in the database
+     * and the PIN check is here, so no transaction covers both: [proofIv] is what the link
+     * [proofId] will have once the database has changed. If the app is stopped in between,
+     * that tells which of the two PINs the links are under.
      */
-    fun changePin(oldPin: String, newPin: String): Boolean {
-        if (!verifyPin(oldPin)) return false
-        if (newPin.length < 4 || newPin.length > 6) return false
+    fun beginPinChange(newPin: String, proofId: String, proofIv: String): Boolean {
+        val salt = generateSalt()
+        return prefs.edit()
+            .putString(KEY_NEW_PIN_HASH, hashPin(newPin, salt))
+            .putString(KEY_NEW_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
+            .putString(KEY_PROOF_ID, proofId)
+            .putString(KEY_PROOF_IV, proofIv)
+            .commit()
+    }
 
-        val newSalt = generateSalt()
-        val newHash = hashPin(newPin, newSalt)
+    /** The link and IV that show an unfinished PIN change has reached the database. */
+    fun pendingPinChange(): Pair<String, String>? {
+        val id = prefs.getString(KEY_PROOF_ID, null) ?: return null
+        val iv = prefs.getString(KEY_PROOF_IV, null) ?: return null
+        return id to iv
+    }
 
-        prefs.edit {
-            putString(KEY_PIN_HASH, newHash)
-                .putString(KEY_PIN_SALT, Base64.encodeToString(newSalt, Base64.NO_WRAP))
-        }
+    fun finishPinChange(): Boolean {
+        val hash = prefs.getString(KEY_NEW_PIN_HASH, null) ?: return false
+        val salt = prefs.getString(KEY_NEW_PIN_SALT, null) ?: return false
+        return prefs.edit()
+            .putString(KEY_PIN_HASH, hash)
+            .putString(KEY_PIN_SALT, salt)
+            .dropPendingPinChange()
+            .commit()
+    }
 
-        return true
+    fun abandonPinChange() {
+        prefs.edit().dropPendingPinChange().commit()
+    }
+
+    private fun SharedPreferences.Editor.dropPendingPinChange() = this
+        .remove(KEY_NEW_PIN_HASH)
+        .remove(KEY_NEW_PIN_SALT)
+        .remove(KEY_PROOF_ID)
+        .remove(KEY_PROOF_IV)
+
+    /** Sets the PIN where there is nothing to re-encrypt. */
+    fun replacePin(newPin: String): Boolean {
+        val salt = generateSalt()
+        return prefs.edit()
+            .putString(KEY_PIN_HASH, hashPin(newPin, salt))
+            .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
+            .commit()
     }
 
     /**

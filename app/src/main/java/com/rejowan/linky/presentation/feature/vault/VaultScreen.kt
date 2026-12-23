@@ -1,5 +1,9 @@
 package com.rejowan.linky.presentation.feature.vault
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.material3.OutlinedTextField
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
@@ -160,6 +164,13 @@ fun VaultScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            if (state.unreadableCount > 0) {
+                UnreadableLinksNotice(
+                    count = state.unreadableCount,
+                    onRecover = { viewModel.onEvent(VaultEvent.OnRecoverWithEarlierPin(it)) }
+                )
+            }
+
             // Filter Row with All/Favorites tabs (show when there are links)
             if (state.totalLinkCount > 0) {
                 VaultFilterRow(
@@ -180,7 +191,7 @@ fun VaultScreen(
                     LoadingIndicator(message = "Loading vault...")
                 }
 
-                state.totalLinkCount == 0 -> {
+                state.totalLinkCount == 0 && state.unreadableCount == 0 -> {
                     // No links at all in the vault
                     EmptyVaultState(
                         onAddClick = onNavigateToAddLink
@@ -320,6 +331,49 @@ fun VaultScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun UnreadableLinksNotice(count: Int, onRecover: (String) -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            text = if (count == 1) "1 link cannot be read with this PIN. It is still here."
+            else "$count links cannot be read with this PIN. They are still here.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error
+        )
+        TextButton(onClick = { pin = ""; asking = true }) { Text("Enter the earlier PIN") }
+    }
+
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text("Earlier PIN") },
+            text = {
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { entered -> pin = entered.filter { it.isDigit() }.take(6) },
+                    label = { Text("The PIN you used before") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = pin.length >= 4,
+                    onClick = {
+                        asking = false
+                        onRecover(pin)
+                    }
+                ) { Text("Bring back") }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } }
         )
     }
 }

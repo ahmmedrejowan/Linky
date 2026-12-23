@@ -18,6 +18,10 @@ class VaultSessionManager(
     private val _isUnlocked = MutableStateFlow(false)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
 
+    // Counts unlocks, so that lists are read again when the key changes
+    private val _keyGeneration = MutableStateFlow(0)
+    val keyGeneration: StateFlow<Int> = _keyGeneration.asStateFlow()
+
     // Auto-lock timeout in milliseconds (default: 5 minutes)
     var autoLockTimeoutMs: Long = 5 * 60 * 1000L
 
@@ -34,6 +38,7 @@ class VaultSessionManager(
         derivedKey = cryptoManager.deriveKeyFromPin(pin)
         if (derivedKey != null) {
             _isUnlocked.value = true
+            _keyGeneration.value++
             recordActivity()
             return true
         }

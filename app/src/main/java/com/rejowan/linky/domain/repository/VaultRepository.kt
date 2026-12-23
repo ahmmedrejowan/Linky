@@ -144,6 +144,12 @@ interface VaultRepository {
      */
     fun getVaultLinkCount(): Flow<Int>
 
+    /** Links the current PIN cannot read, while the vault is open. */
+    fun getUnreadableLinkCount(): Flow<Int>
+
+    /** Brings over links still under an earlier PIN and returns how many there were. */
+    suspend fun recoverWithEarlierPin(earlierPin: String): Int
+
     // ============ Vault Management ============
 
     /**
