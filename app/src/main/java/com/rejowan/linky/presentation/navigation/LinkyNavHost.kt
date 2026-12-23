@@ -1,5 +1,12 @@
 package com.rejowan.linky.presentation.navigation
 
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import org.koin.compose.koinInject
+import com.rejowan.linky.domain.repository.VaultRepository
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -55,6 +62,23 @@ fun LinkyNavHost(
     val startDestination: Route = when {
         showOnboarding -> Route.Onboarding
         else -> Route.Main()
+    }
+
+    // The vault's own list leaves by itself when the vault locks; the screens on top of it
+    // have to be taken away too.
+    val vault: VaultRepository = koinInject()
+    val unlocked by vault.isUnlocked.collectAsState()
+    val current by navController.currentBackStackEntryAsState()
+    LaunchedEffect(unlocked, current) {
+        val screen = current?.destination ?: return@LaunchedEffect
+        val inside = screen.hasRoute<Route.VaultLinkDetail>() ||
+            screen.hasRoute<Route.VaultAddEditLink>() ||
+            screen.hasRoute<Route.VaultSettings>()
+        if (!unlocked && inside && vault.isPinSetup()) {
+            navController.navigate(Route.VaultUnlock) {
+                popUpTo<Route.Vault> { inclusive = true }
+            }
+        }
     }
 
     NavHost(

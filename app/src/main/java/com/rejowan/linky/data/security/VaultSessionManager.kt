@@ -12,9 +12,6 @@ import javax.crypto.SecretKey
 class VaultSessionManager(
     private val cryptoManager: VaultCryptoManager
 ) {
-    private companion object {
-        const val SHORTEST_TIMEOUT_MS = 5_000L
-    }
 
     private var derivedKey: SecretKey? = null
     private var lastActivityTime: Long = 0L
@@ -58,6 +55,11 @@ class VaultSessionManager(
         lastActivityTime = 0L
     }
 
+    /** The app has gone to the background, or the screen is off. */
+    fun onAppHidden() {
+        if (autoLockTimeoutMs == 0L) lock()
+    }
+
     /**
      * Get the current encryption key (only available when unlocked)
      * @return The derived encryption key or null if locked
@@ -81,11 +83,11 @@ class VaultSessionManager(
     fun checkAutoLock(): Boolean {
         if (!_isUnlocked.value) return false
         if (autoLockTimeoutMs == Long.MAX_VALUE) return false // Never auto-lock
+        // "Immediately" means on leaving the app, never while the vault is in front of you
+        if (autoLockTimeoutMs == 0L) return false
 
         val now = System.currentTimeMillis()
-        // "Immediately" still has to leave time for the vault to be read after it opens
-        val allowed = autoLockTimeoutMs.coerceAtLeast(SHORTEST_TIMEOUT_MS)
-        if (lastActivityTime > 0 && (now - lastActivityTime) > allowed) {
+        if (lastActivityTime > 0 && (now - lastActivityTime) > autoLockTimeoutMs) {
             lock()
             return true
         }

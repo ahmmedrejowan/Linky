@@ -65,6 +65,7 @@ interface VaultRepository {
      * @return true if vault was auto-locked
      */
     fun checkAutoLock(): Boolean
+    fun onAppHidden()
 
     /**
      * Record user activity to reset auto-lock timer
