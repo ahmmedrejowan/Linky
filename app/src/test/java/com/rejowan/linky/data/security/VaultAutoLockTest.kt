@@ -5,6 +5,7 @@ import android.content.Context
 import com.rejowan.linky.data.repository.VaultRepositoryImpl
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,15 +32,38 @@ class VaultAutoLockTest {
         assertEquals(AutoLockTimeout.ONE_MINUTE.timeoutMs, session.autoLockTimeoutMs)
     }
 
-    @Test
-    fun `the vault can be read after opening it with Immediately chosen`() {
+    private fun opened(timeout: AutoLockTimeout): VaultSessionManager {
         val crypto = VaultCryptoManager(context)
         crypto.setupPin("1111")
-        val session = VaultSessionManager(crypto)
-        session.autoLockTimeoutMs = AutoLockTimeout.IMMEDIATE.timeoutMs
-        session.unlock("1111")
+        return VaultSessionManager(crypto).apply {
+            autoLockTimeoutMs = timeout.timeoutMs
+            unlock("1111")
+        }
+    }
+
+    @Test
+    fun `with Immediately the open vault stays open however long it is read`() {
+        val session = opened(AutoLockTimeout.IMMEDIATE)
         Thread.sleep(20)
 
         assertTrue(session.getKey() != null)
+    }
+
+    @Test
+    fun `with Immediately leaving the app locks`() {
+        val session = opened(AutoLockTimeout.IMMEDIATE)
+
+        session.onAppHidden()
+
+        assertFalse(session.isUnlocked.value)
+    }
+
+    @Test
+    fun `with a time chosen leaving the app does not lock at once`() {
+        val session = opened(AutoLockTimeout.FIVE_MINUTES)
+
+        session.onAppHidden()
+
+        assertTrue(session.isUnlocked.value)
     }
 }

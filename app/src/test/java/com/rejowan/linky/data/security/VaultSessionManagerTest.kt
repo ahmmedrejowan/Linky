@@ -162,7 +162,7 @@ class VaultSessionManagerTest {
         every { cryptoManager.deriveKeyFromPin("1234") } returns mockKey
 
         sessionManager.unlock("1234")
-        sessionManager.autoLockTimeoutMs = 0L // Immediate timeout
+        sessionManager.autoLockTimeoutMs = 1L // Shortest timeout that counts time
 
         // Wait a tiny bit for the timeout to be exceeded
         Thread.sleep(10)
