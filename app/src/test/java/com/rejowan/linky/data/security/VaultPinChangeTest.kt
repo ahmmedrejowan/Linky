@@ -1,5 +1,11 @@
 package com.rejowan.linky.data.security
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CoroutineScope
+import com.rejowan.linky.data.local.database.dao.VaultLinkDao
 import android.app.Application
 import androidx.room.Room
 import com.rejowan.linky.data.local.database.AppDatabase
@@ -116,6 +122,67 @@ class VaultPinChangeTest {
         assertEquals(2, later.recoverWithEarlierPin("1111"))
         assertEquals(0, later.getUnreadableLinkCount().first())
         assertEquals(listOf("A", "B"), later.titles())
+    }
+
+    @Test
+    fun `a link under an even older PIN is left as it was`() = runBlocking {
+        vaultWithTwoLinks()
+        VaultCryptoManager(context).replacePin("2222")
+        val vault = start()
+        assertTrue(vault.unlock("2222"))
+        vault.addVaultLink(VaultLink(url = "https://example.com/c", title = "C")).getOrThrow()
+        val before = database.vaultLinkDao().getAllVaultLinks().first().associateBy { it.id }
+
+        vault.changePin("2222", "3333").getOrThrow()
+
+        val after = database.vaultLinkDao().getAllVaultLinks().first()
+        assertEquals(1, after.count { it.iv != before.getValue(it.id).iv })
+        assertEquals(listOf("C"), vault.titles())
+        assertEquals(2, vault.recoverWithEarlierPin("1111"))
+        assertEquals(listOf("A", "B", "C"), vault.titles())
+    }
+
+    @Test
+    fun `links stay when the PIN check is gone but the key's salt is there`() = runBlocking {
+        vaultWithTwoLinks()
+        context.getSharedPreferences("linky_vault_secure_prefs", 0).edit()
+            .remove("pin_hash").remove("pin_salt").commit()
+
+        val vault = start()
+        vault.setupPin("2222").getOrThrow()
+        assertTrue(vault.unlock("2222"))
+
+        assertEquals(2, vault.getUnreadableLinkCount().first())
+        assertEquals(2, vault.recoverWithEarlierPin("1111"))
+    }
+
+    @Test
+    fun `a link added while the PIN is changing is saved under the new PIN`() = runBlocking {
+        vaultWithTwoLinks()
+        lateinit var vault: VaultRepositoryImpl
+        var adding: Deferred<Result<Unit>>? = null
+        val real = database.vaultLinkDao()
+        val slow = object : VaultLinkDao by real {
+            override suspend fun updateVaultLinks(vaultLinks: List<VaultLinkEntity>) {
+                adding = CoroutineScope(Dispatchers.Default).async {
+                    vault.addVaultLink(VaultLink(url = "https://example.com/c", title = "C"))
+                }
+                delay(300)
+                real.updateVaultLinks(vaultLinks)
+            }
+        }
+        val crypto = VaultCryptoManager(context)
+        vault = VaultRepositoryImpl(
+            context, slow, database.pendingVaultLinkDao(), crypto, VaultSessionManager(crypto)
+        )
+        assertTrue(vault.unlock("1111"))
+
+        vault.changePin("1111", "2222").getOrThrow()
+        adding!!.await().getOrThrow()
+
+        val later = start()
+        assertTrue(later.unlock("2222"))
+        assertEquals(listOf("A", "B", "C"), later.titles())
     }
 
     @Test
