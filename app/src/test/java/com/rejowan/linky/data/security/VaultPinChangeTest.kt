@@ -258,6 +258,30 @@ class VaultPinChangeTest {
         assertEquals(listOf("A", "B"), later.titles())
     }
 
+    // What Android does: commit() changes what is in memory, then says the file was not written.
+    @Test
+    fun `after a failed save that already shows in memory the vault locks and says so`() = runBlocking {
+        vaultWithTwoLinks()
+        val crypto = spyk(VaultCryptoManager(context))
+        every { crypto.finishPinChange() } answers {
+            callOriginal()
+            false
+        }
+        val vault = VaultRepositoryImpl(
+            context, database.vaultLinkDao(), database.pendingVaultLinkDao(),
+            crypto, VaultSessionManager(crypto)
+        )
+        assertTrue(vault.unlock("1111"))
+
+        val result = vault.changePin("1111", "2222")
+
+        assertTrue(result.exceptionOrNull()!!.message!!.contains("already under the new PIN"))
+        assertFalse(vault.isUnlocked.value)
+        val later = start()
+        assertTrue(later.unlock("2222"))
+        assertEquals(listOf("A", "B"), later.titles())
+    }
+
     @Test
     fun `a wrong current PIN changes nothing`() = runBlocking {
         val vault = vaultWithTwoLinks()

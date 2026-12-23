@@ -89,32 +89,42 @@ class VaultRepositoryImpl(
         if (!cryptoManager.verifyPin(oldPin) || newPin.length !in 4..6) {
             return@withContext Result.failure(IllegalArgumentException("Invalid current PIN or new PIN format"))
         }
+        val wasOpen = sessionManager.isUnlocked.value
+        // Noted here: after a failed save the preferences in memory look as if it had worked
+        var linksMoved = false
         try {
             pinMutex.withLock {
-                reEncrypt(oldPin, newPin)
-                // Before anything else is written: an open vault goes on with the new key
-                if (sessionManager.isUnlocked.value) sessionManager.unlock(newPin)
+                try {
+                    reEncrypt(oldPin, newPin) { linksMoved = true }
+                    // Before anything else is written: an open vault goes on with the new key
+                    if (sessionManager.isUnlocked.value) sessionManager.unlock(newPin)
+                } catch (e: Exception) {
+                    // Nothing more may be saved under the old key
+                    if (linksMoved) sessionManager.lock()
+                    throw e
+                }
             }
             Result.success(Unit)
         } catch (e: Exception) {
             Timber.e(e, "PIN change stopped part way")
-            when (settlePinChange()) {
-                Settled.FINISHED -> {
-                    if (sessionManager.isUnlocked.value) sessionManager.unlock(newPin)
+            val settled = settlePinChange()
+            when {
+                !linksMoved -> Result.failure(IllegalStateException("The PIN was not changed"))
+                settled == Settled.FINISHED -> {
+                    if (wasOpen) sessionManager.unlock(newPin)
                     Result.success(Unit)
                 }
-                Settled.NOT_SAVED -> Result.failure(
+                else -> Result.failure(
                     IllegalStateException(
                         "Your links are already under the new PIN, but saving it failed. " +
                             "Restart the app and unlock with the new PIN."
                     )
                 )
-                else -> Result.failure(IllegalStateException("The PIN was not changed"))
             }
         }
     }
 
-    private suspend fun reEncrypt(oldPin: String, newPin: String) {
+    private suspend fun reEncrypt(oldPin: String, newPin: String, onLinksMoved: () -> Unit) {
         val oldKey = checkNotNull(cryptoManager.deriveKeyFromPin(oldPin))
         val newKey = checkNotNull(cryptoManager.deriveKeyFromPin(newPin))
         // A link the old PIN cannot read is left exactly as it is.
@@ -127,6 +137,7 @@ class VaultRepositoryImpl(
         }
         check(cryptoManager.beginPinChange(newPin, moved.first().id, moved.first().iv))
         vaultLinkDao.updateVaultLinks(moved)
+        onLinksMoved()
         check(cryptoManager.finishPinChange())
     }
 
