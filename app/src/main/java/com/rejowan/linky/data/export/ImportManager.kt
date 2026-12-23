@@ -1,5 +1,6 @@
 package com.rejowan.linky.data.export
 
+import com.rejowan.linky.util.addressKey
 import android.content.Context
 import android.net.Uri
 import com.rejowan.linky.data.local.database.dao.CollectionDao
@@ -193,12 +194,12 @@ class ImportManager(
         var imported = 0
         val existingUrls = linkDao.getAllLinksSync()
             .filter { it.deletedAt == null }
-            .map { it.url.lowercase() }
+            .map { addressKey(it.url) }
             .toSet()
 
         for (link in links) {
             try {
-                val urlExists = link.url.lowercase() in existingUrls
+                val urlExists = addressKey(link.url) in existingUrls
 
                 when {
                     urlExists && conflictStrategy == ImportConflictStrategy.SKIP -> {
@@ -207,7 +208,7 @@ class ImportManager(
                     }
                     urlExists && conflictStrategy == ImportConflictStrategy.REPLACE -> {
                         val existing = linkDao.getAllLinksSync().first {
-                            it.url.equals(link.url, ignoreCase = true) && it.deletedAt == null
+                            addressKey(it.url) == addressKey(link.url) && it.deletedAt == null
                         }
                         val mappedCollectionId = link.collectionId?.let { collectionIdMap[it] }
                         val updated = LinkEntity(
