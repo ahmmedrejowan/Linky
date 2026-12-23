@@ -70,9 +70,8 @@ class VaultRepositoryImpl(
     override suspend fun setupPin(pin: String): Result<Unit> = withContext(Dispatchers.Default) {
         pinMutex.withLock {
             val existing = vaultLinkDao.getAllVaultLinks().first().map { it.id }.toSet()
-            val keyKept = cryptoManager.hasEncryptionSalt()
-            if (cryptoManager.setupPin(pin)) {
-                if (!keyKept && existing.isNotEmpty()) cryptoManager.rememberLostLinks(existing)
+            val lost = if (cryptoManager.hasEncryptionSalt()) emptySet() else existing
+            if (cryptoManager.setupPin(pin, lost)) {
                 Result.success(Unit)
             } else {
                 Result.failure(IllegalArgumentException("PIN must be 4-6 digits"))
@@ -98,9 +97,20 @@ class VaultRepositoryImpl(
             }
             Result.success(Unit)
         } catch (e: Exception) {
-            Timber.e(e, "PIN not changed")
-            settlePinChange()
-            Result.failure(IllegalStateException("The PIN was not changed"))
+            Timber.e(e, "PIN change stopped part way")
+            when (settlePinChange()) {
+                Settled.FINISHED -> {
+                    if (sessionManager.isUnlocked.value) sessionManager.unlock(newPin)
+                    Result.success(Unit)
+                }
+                Settled.NOT_SAVED -> Result.failure(
+                    IllegalStateException(
+                        "Your links are already under the new PIN, but saving it failed. " +
+                            "Restart the app and unlock with the new PIN."
+                    )
+                )
+                else -> Result.failure(IllegalStateException("The PIN was not changed"))
+            }
         }
     }
 
@@ -128,14 +138,19 @@ class VaultRepositoryImpl(
     }
 
     /** Finishes or undoes a PIN change that the app did not get to the end of. */
-    private suspend fun settlePinChange() = pinMutex.withLock {
-        val (id, iv) = cryptoManager.pendingPinChange() ?: return@withLock
-        if (vaultLinkDao.getVaultLinkById(id)?.iv == iv) {
-            cryptoManager.finishPinChange()
-        } else {
+    private suspend fun settlePinChange(): Settled = pinMutex.withLock {
+        val (id, iv) = cryptoManager.pendingPinChange() ?: return@withLock Settled.NOTHING
+        if (vaultLinkDao.getVaultLinkById(id)?.iv != iv) {
             cryptoManager.abandonPinChange()
+            Settled.UNDONE
+        } else if (cryptoManager.finishPinChange()) {
+            Settled.FINISHED
+        } else {
+            Settled.NOT_SAVED
         }
     }
+
+    private enum class Settled { NOTHING, UNDONE, FINISHED, NOT_SAVED }
 
     override fun getUnreadableLinkCount(): Flow<Int> =
         combine(vaultLinkDao.getAllVaultLinks(), sessionManager.keyGeneration) { links, _ ->

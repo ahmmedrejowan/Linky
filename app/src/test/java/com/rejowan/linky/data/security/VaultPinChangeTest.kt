@@ -1,5 +1,7 @@
 package com.rejowan.linky.data.security
 
+import io.mockk.spyk
+import io.mockk.every
 import com.rejowan.linky.domain.model.Link
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
@@ -223,6 +225,37 @@ class VaultPinChangeTest {
         val later = start()
         assertTrue(later.unlock("2222"))
         assertEquals(listOf("A", "B", "C"), later.titles())
+    }
+
+    // The database changes, and saving the new PIN check fails the first [failures] times.
+    private suspend fun changeWithFailingSave(failures: Int): Result<Unit> {
+        vaultWithTwoLinks()
+        val crypto = spyk(VaultCryptoManager(context))
+        var left = failures
+        every { crypto.finishPinChange() } answers {
+            if (left-- > 0) false else callOriginal()
+        }
+        val vault = VaultRepositoryImpl(
+            context, database.vaultLinkDao(), database.pendingVaultLinkDao(),
+            crypto, VaultSessionManager(crypto)
+        )
+        return vault.changePin("1111", "2222")
+    }
+
+    @Test
+    fun `a change that can be finished after all is reported as done`() = runBlocking {
+        assertTrue(changeWithFailingSave(1).isSuccess)
+        assertTrue(start().unlock("2222"))
+    }
+
+    @Test
+    fun `when the new PIN cannot be saved the message says where the links are`() = runBlocking {
+        val result = changeWithFailingSave(100)
+
+        assertTrue(result.exceptionOrNull()!!.message!!.contains("already under the new PIN"))
+        val later = start()
+        assertTrue(later.unlock("2222"))
+        assertEquals(listOf("A", "B"), later.titles())
     }
 
     @Test

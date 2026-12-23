@@ -176,7 +176,8 @@ class VaultCryptoManager(private val context: Context) {
      * @param pin The PIN to set (4-6 digits)
      * @return true if setup was successful
      */
-    fun setupPin(pin: String): Boolean {
+    /** [lost] are links this new PIN's key can never open: saved in the same step as the PIN. */
+    fun setupPin(pin: String, lost: Set<String> = emptySet()): Boolean {
         if (pin.length < 4 || pin.length > 6) return false
 
         val salt = generateSalt()
@@ -189,6 +190,7 @@ class VaultCryptoManager(private val context: Context) {
             ?: generateSalt()
 
         prefs.edit(commit = true) {
+            if (lost.isNotEmpty()) putStringSet(KEY_LOST_LINKS, lostLinks() + lost)
             putString(KEY_PIN_HASH, hash)
                 .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
                 .putString(
@@ -350,10 +352,6 @@ class VaultCryptoManager(private val context: Context) {
     fun hasEncryptionSalt(): Boolean = prefs.contains(KEY_ENCRYPTION_SALT)
 
     /** Links saved under a key this phone does not have any more. They are kept. */
-    fun rememberLostLinks(ids: Set<String>) {
-        prefs.edit().putStringSet(KEY_LOST_LINKS, lostLinks() + ids).commit()
-    }
-
     fun forgetLostLinks() {
         prefs.edit().remove(KEY_LOST_LINKS).commit()
     }
