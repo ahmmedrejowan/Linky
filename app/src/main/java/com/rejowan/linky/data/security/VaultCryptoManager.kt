@@ -39,6 +39,7 @@ class VaultCryptoManager(private val context: Context) {
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_ENCRYPTION_SALT = "encryption_salt"
         private const val KEY_INSTALL_TIME = "install_time"
+        private const val KEY_INSTALL_TIME_UNKNOWN = "install_time_unknown"
         private const val KEY_LOST_LINKS = "lost_links"
         private const val KEY_NEW_PIN_HASH = "new_pin_hash"
         private const val KEY_NEW_PIN_SALT = "new_pin_salt"
@@ -73,14 +74,15 @@ class VaultCryptoManager(private val context: Context) {
      * is always reset on uninstall.
      */
     private fun detectReinstall() {
-        val actualInstallTime = getFirstInstallTime()
+        // Without an answer nothing can be told apart, so nothing is cleared or stored.
+        val actualInstallTime = getFirstInstallTime() ?: return
         val storedInstallTime = prefs.getLong(KEY_INSTALL_TIME, 0L)
         val hasPinData = prefs.contains(KEY_PIN_HASH)
 
         Timber.d("detectReinstall: actualInstallTime=$actualInstallTime, storedInstallTime=$storedInstallTime, hasPinData=$hasPinData")
 
         when {
-            storedInstallTime == 0L && hasPinData -> {
+            storedInstallTime == 0L && hasPinData && !prefs.getBoolean(KEY_INSTALL_TIME_UNKNOWN, false) -> {
                 // Edge case: PIN data exists but no install time (restored from backup or migration)
                 Timber.w("PIN data exists without install time - clearing vault (likely restored backup)")
                 prefs.edit { clear() }
@@ -109,7 +111,7 @@ class VaultCryptoManager(private val context: Context) {
      * Get the first install time of the app from PackageManager.
      * This is reset when the app is uninstalled.
      */
-    private fun getFirstInstallTime(): Long {
+    private fun getFirstInstallTime(): Long? {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageInfo(
@@ -119,10 +121,10 @@ class VaultCryptoManager(private val context: Context) {
             } else {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
-            }
+            }.takeIf { it != 0L }
         } catch (e: Exception) {
             Timber.e(e, "Failed to get first install time")
-            0L
+            null
         }
     }
 
@@ -189,7 +191,13 @@ class VaultCryptoManager(private val context: Context) {
             ?.let { Base64.decode(it, Base64.NO_WRAP) }
             ?: generateSalt()
 
+        // A PIN saved while the install time is unknown must not look like a restored one later.
+        val noInstallTime = !prefs.contains(KEY_INSTALL_TIME)
+        val installTime = if (noInstallTime) getFirstInstallTime() else null
+
         prefs.edit(commit = true) {
+            if (installTime != null) putLong(KEY_INSTALL_TIME, installTime)
+            if (noInstallTime && installTime == null) putBoolean(KEY_INSTALL_TIME_UNKNOWN, true)
             if (lost.isNotEmpty()) putStringSet(KEY_LOST_LINKS, lostLinks() + lost)
             putString(KEY_PIN_HASH, hash)
                 .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
