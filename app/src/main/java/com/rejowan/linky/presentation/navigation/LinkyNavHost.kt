@@ -1,5 +1,6 @@
 package com.rejowan.linky.presentation.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -64,8 +65,8 @@ fun LinkyNavHost(
         else -> Route.Main()
     }
 
-    // The vault's own list leaves by itself when the vault locks; the screens on top of it
-    // have to be taken away too.
+    // The vault's own list leaves by itself when the vault locks. The screens on top of it are
+    // covered by the unlock screen and kept, with whatever was being typed.
     val vault: VaultRepository = koinInject()
     val unlocked by vault.isUnlocked.collectAsState()
     val current by navController.currentBackStackEntryAsState()
@@ -75,9 +76,7 @@ fun LinkyNavHost(
             screen.hasRoute<Route.VaultAddEditLink>() ||
             screen.hasRoute<Route.VaultSettings>()
         if (!unlocked && inside && vault.isPinSetup()) {
-            navController.navigate(Route.VaultUnlock) {
-                popUpTo<Route.Vault> { inclusive = true }
-            }
+            navController.navigate(Route.VaultUnlock)
         }
     }
 
@@ -329,12 +328,29 @@ fun LinkyNavHost(
         }
 
         composable<Route.VaultUnlock> {
+            // True when this screen is covering a vault screen rather than leading to the vault
+            val covering = navController.previousBackStackEntry?.destination?.let { below ->
+                below.hasRoute<Route.VaultLinkDetail>() ||
+                    below.hasRoute<Route.VaultAddEditLink>() ||
+                    below.hasRoute<Route.VaultSettings>()
+            } == true
+            val leave = {
+                // Going back must not uncover a locked screen
+                if (!covering || !navController.popBackStack<Route.Vault>(inclusive = true)) {
+                    navController.popBackStack()
+                }
+                Unit
+            }
+            BackHandler(enabled = covering, onBack = leave)
             VaultUnlockScreen(
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = leave,
                 onUnlockSuccess = {
-                    // After unlock, go to vault
-                    navController.navigate(Route.Vault) {
-                        popUpTo<Route.VaultUnlock> { inclusive = true }
+                    if (covering) {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate(Route.Vault) {
+                            popUpTo<Route.VaultUnlock> { inclusive = true }
+                        }
                     }
                 },
                 onNavigateToSetup = {
