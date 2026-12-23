@@ -8,10 +8,13 @@ import android.net.Uri
  */
 object UrlExtractor {
 
+    private const val HOST = """[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]"""
+
     // A host, then anything up to white space or a character an address cannot hold.
     // A comma right before another "http" separates two addresses.
     private val URL_REGEX = Regex(
-        """(?:https?://)?(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,24}\b""" +
+        // Long endings only after http or www: "done.Nothing" is a missing space
+        """(?:(?:https?://(?:www\.)?|www\.)$HOST{1,24}|$HOST{1,6})\b""" +
             """(?:[/?#:](?:(?!,https?://)[^\s<>"`{}|\\^\u201C\u201D\u00AB\u00BB\u3001\u3002\uFF0C])*)?""",
         RegexOption.IGNORE_CASE
     )

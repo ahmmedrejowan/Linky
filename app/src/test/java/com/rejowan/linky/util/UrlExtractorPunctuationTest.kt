@@ -38,6 +38,14 @@ class UrlExtractorPunctuationTest {
     }
 
     @Test
+    fun `a long ending needs http or www in front`() {
+        assertEquals(emptyList<String>(), UrlExtractor.extractUrls("It's done.Nothing else"))
+        assertEquals("https://www.example.technology", only("see www.example.technology"))
+        assertEquals("https://example.technology", only("see https://example.technology"))
+        assertEquals("https://example.com", only("see example.com"))
+    }
+
+    @Test
     fun `a list separated by commas is still a list`() {
         assertEquals(
             listOf("https://a.com/x", "https://b.com"),
