@@ -192,6 +192,18 @@ class VaultPinChangeTest {
     }
 
     @Test
+    fun `a vault restored or reinstalled still opens with its PIN`() = runBlocking {
+        vaultWithTwoLinks()
+        context.getSharedPreferences("linky_vault_secure_prefs", 0).edit()
+            .putLong("install_time", 1L).commit()
+
+        val later = start()
+
+        assertTrue(later.unlock("1111"))
+        assertEquals(listOf("A", "B"), later.titles())
+    }
+
+    @Test
     fun `clearing the vault removes links, waiting links, PIN and salt`() = runBlocking {
         val vault = vaultWithTwoLinks()
         vault.queueForVault(Link(id = "w", title = "W", url = "https://example.com/w")).getOrThrow()
