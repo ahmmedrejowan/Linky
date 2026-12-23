@@ -8,10 +8,11 @@ import android.net.Uri
  */
 object UrlExtractor {
 
-    // Enhanced regex for better URL detection
-    // Matches: http(s)://domain.com, www.domain.com, domain.com/path
+    // A host, then anything up to white space or a character an address cannot hold.
+    // A comma right before another "http" separates two addresses.
     private val URL_REGEX = Regex(
-        """(?:https?://)?(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b(?:[-a-zA-Z0-9()@:%_+.~#?&/=]*)""",
+        """(?:https?://)?(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,24}\b""" +
+            """(?:[/?#:](?:(?!,https?://)[^\s<>"`{}|\\^\u201C\u201D\u00AB\u00BB\u3001\u3002\uFF0C])*)?""",
         RegexOption.IGNORE_CASE
     )
 
@@ -22,10 +23,26 @@ object UrlExtractor {
      */
     fun extractUrls(text: String): List<String> {
         return URL_REGEX.findAll(text)
-            .map { normalizeUrl(it.value.trim()) }
+            .map { normalizeUrl(trimPunctuation(it.value)) }
             .distinct() // Remove duplicates from paste
             .filter { isValidUrl(it) } // Additional validation
             .toList()
+    }
+
+    // Punctuation of the sentence around an address is not part of it. A closing bracket is,
+    // when the address opened it.
+    private fun trimPunctuation(url: String): String {
+        var end = url.length
+        while (end > 0) {
+            val last = url[end - 1]
+            val part = url.substring(0, end)
+            val loose = last in ".,;:!?'" ||
+                (last == ')' && part.count { it == ')' } > part.count { it == '(' }) ||
+                (last == ']' && part.count { it == ']' } > part.count { it == '[' })
+            if (!loose) break
+            end--
+        }
+        return url.substring(0, end)
     }
 
     /**
