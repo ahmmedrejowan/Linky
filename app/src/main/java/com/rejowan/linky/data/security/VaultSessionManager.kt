@@ -12,6 +12,10 @@ import javax.crypto.SecretKey
 class VaultSessionManager(
     private val cryptoManager: VaultCryptoManager
 ) {
+    private companion object {
+        const val SHORTEST_TIMEOUT_MS = 5_000L
+    }
+
     private var derivedKey: SecretKey? = null
     private var lastActivityTime: Long = 0L
 
@@ -79,7 +83,9 @@ class VaultSessionManager(
         if (autoLockTimeoutMs == Long.MAX_VALUE) return false // Never auto-lock
 
         val now = System.currentTimeMillis()
-        if (lastActivityTime > 0 && (now - lastActivityTime) > autoLockTimeoutMs) {
+        // "Immediately" still has to leave time for the vault to be read after it opens
+        val allowed = autoLockTimeoutMs.coerceAtLeast(SHORTEST_TIMEOUT_MS)
+        if (lastActivityTime > 0 && (now - lastActivityTime) > allowed) {
             lock()
             return true
         }

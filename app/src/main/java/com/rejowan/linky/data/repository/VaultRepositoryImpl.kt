@@ -51,6 +51,8 @@ class VaultRepositoryImpl(
     }
 
     init {
+        sessionManager.autoLockTimeoutMs = getAutoLockTimeout().timeoutMs
+
         // Clean up orphaned vault links if PIN was reset (e.g., after reinstall)
         // These links can't be decrypted without the original PIN
         // Using GlobalScope is appropriate here: one-time app startup cleanup
