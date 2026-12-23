@@ -2,8 +2,6 @@ package com.rejowan.linky.data.security
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -38,7 +36,7 @@ class VaultCryptoManager(private val context: Context) {
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_ENCRYPTION_SALT = "encryption_salt"
-        private const val KEY_INSTALL_TIME = "install_time"
+        private const val KEY_LOST_LINKS = "lost_links"
         private const val KEY_NEW_PIN_HASH = "new_pin_hash"
         private const val KEY_NEW_PIN_SALT = "new_pin_salt"
         private const val KEY_PROOF_ID = "new_pin_proof_id"
@@ -59,70 +57,6 @@ class VaultCryptoManager(private val context: Context) {
 
     private val keystoreKey: SecretKey? by lazy {
         getOrCreateKeystoreKey()
-    }
-
-    init {
-        // Detect reinstall by checking first install time
-        detectReinstall()
-    }
-
-    /**
-     * Detect reinstall by comparing stored install time with actual first install time.
-     * This is more reliable than keystore-based detection since PackageManager data
-     * is always reset on uninstall.
-     */
-    private fun detectReinstall() {
-        val actualInstallTime = getFirstInstallTime()
-        val storedInstallTime = prefs.getLong(KEY_INSTALL_TIME, 0L)
-        val hasPinData = prefs.contains(KEY_PIN_HASH)
-
-        Timber.d("detectReinstall: actualInstallTime=$actualInstallTime, storedInstallTime=$storedInstallTime, hasPinData=$hasPinData")
-
-        when {
-            storedInstallTime == 0L && hasPinData -> {
-                // Edge case: PIN data exists but no install time (restored from backup or migration)
-                Timber.w("PIN data exists without install time - clearing vault (likely restored backup)")
-                prefs.edit { clear() }
-                prefs.edit { putLong(KEY_INSTALL_TIME, actualInstallTime) }
-            }
-            storedInstallTime == 0L -> {
-                // First run - store the install time
-                Timber.d("First app run, storing install time: $actualInstallTime")
-                prefs.edit { putLong(KEY_INSTALL_TIME, actualInstallTime) }
-            }
-            storedInstallTime != actualInstallTime -> {
-                // Install time mismatch - this is a reinstall with restored prefs
-                Timber.w("Reinstall detected (stored=$storedInstallTime, actual=$actualInstallTime), clearing vault")
-                clearVault()
-                // Store new install time
-                prefs.edit { putLong(KEY_INSTALL_TIME, actualInstallTime) }
-            }
-            else -> {
-                // Install time matches - normal launch
-                Timber.d("Normal launch, install time matches")
-            }
-        }
-    }
-
-    /**
-     * Get the first install time of the app from PackageManager.
-     * This is reset when the app is uninstalled.
-     */
-    private fun getFirstInstallTime(): Long {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(
-                    context.packageName,
-                    PackageManager.PackageInfoFlags.of(0)
-                ).firstInstallTime
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
-            }
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to get first install time")
-            0L
-        }
     }
 
     /**
@@ -181,10 +115,13 @@ class VaultCryptoManager(private val context: Context) {
         val salt = generateSalt()
         val hash = hashPin(pin, salt)
 
-        // Also generate and store encryption salt
-        val encryptionSalt = generateSalt()
+        // The key is the PIN with this salt. A salt that is still there is kept, so that
+        // links saved before can be brought back with the earlier PIN.
+        val encryptionSalt = prefs.getString(KEY_ENCRYPTION_SALT, null)
+            ?.let { Base64.decode(it, Base64.NO_WRAP) }
+            ?: generateSalt()
 
-        prefs.edit {
+        prefs.edit(commit = true) {
             putString(KEY_PIN_HASH, hash)
                 .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
                 .putString(
@@ -330,18 +267,19 @@ class VaultCryptoManager(private val context: Context) {
         }
     }
 
-    /**
-     * Clear all vault data (PIN, salts, etc.)
-     * WARNING: This will make all encrypted vault links unrecoverable
-     */
+    /** Removes the PIN and the key's salt. Only for "Clear Vault", after the links. */
     fun clearVault() {
-        val installTime = prefs.getLong(KEY_INSTALL_TIME, 0L)
-        prefs.edit { clear() }
-        // Restore install time after clear so we don't trigger reinstall detection again
-        if (installTime != 0L) {
-            prefs.edit { putLong(KEY_INSTALL_TIME, installTime) }
-        }
+        prefs.edit().clear().commit()
     }
+
+    fun hasEncryptionSalt(): Boolean = prefs.contains(KEY_ENCRYPTION_SALT)
+
+    /** Links saved under a key this phone does not have any more. They are kept. */
+    fun rememberLostLinks(ids: Set<String>) {
+        prefs.edit().putStringSet(KEY_LOST_LINKS, lostLinks() + ids).commit()
+    }
+
+    fun lostLinks(): Set<String> = prefs.getStringSet(KEY_LOST_LINKS, emptySet()).orEmpty().toSet()
 
     /**
      * Generate a random salt
