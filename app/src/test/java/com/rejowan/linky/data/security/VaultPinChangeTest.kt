@@ -1,7 +1,5 @@
 package com.rejowan.linky.data.security
 
-import com.rejowan.linky.data.local.database.entity.VaultLinkEntity
-import com.rejowan.linky.data.local.database.dao.VaultLinkDao
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import io.mockk.spyk
